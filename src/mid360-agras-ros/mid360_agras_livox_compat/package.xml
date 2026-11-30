@@ -2,16 +2,13 @@
 <package format="3">
   <name>mid360_agras_livox_compat</name>
   <version>1.0.0</version>
-  <description>Converts Agras point clouds to the Livox ROS2 CustomMsg type.</description>
+  <description>Legacy launch aliases for the unified Agras MID360 ROS2 driver.</description>
   <maintainer email="3164168130@qq.com">xiaobai</maintainer>
   <license>MIT</license>
   <buildtool_depend>ament_cmake</buildtool_depend>
-  <depend>rclcpp</depend>
-  <depend>mid360_agras_driver</depend>
-  <depend>livox_ros_driver2</depend>
+  <exec_depend>mid360_agras_driver</exec_depend>
   <exec_depend>ament_index_python</exec_depend>
   <exec_depend>launch</exec_depend>
-  <exec_depend>launch_ros</exec_depend>
   <export>
     <build_type>ament_cmake</build_type>
   </export>

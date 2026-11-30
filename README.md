@@ -3,7 +3,7 @@
 这个项目提供 DJI Agras 版 MID360 的 ROS2 驱动。主驱动直接接收并解析 Agras UDP 数据，独立于 Livox SDK2。ROS1 驱动和两个版本共用的协议源码仍在项目中。
 
 - `mid360_agras_driver/` 是 ROS2 功能包，包含驱动、配置、launch 和 RViz。
-- `mid360_agras_livox_compat/` 提供可选的 Livox ROS 2 兼容模式。
+- `mid360_agras_livox_compat/` 保留旧的 ROS 2 启动命令，转到同一个 Agras 驱动。
 - `common/` 是 ROS1 和 ROS2 共用的 UDP 和协议实现。
 - `ros1/` 是保留的 ROS1 功能包。内有 `COLCON_IGNORE`，避免 ROS2 构建时出现同名包。
 
@@ -13,108 +13,75 @@
 
 ## 构建
 
-### 只测试主驱动（不需要北极熊或 Livox 包）
-
-使用 ROS2 Humble。在本仓库根目录（包含 `src/`）执行：
+使用 ROS 2 Humble。在构建前，加载提供 `livox_ros_driver2/msg/CustomMsg` 的工作区，或者在同一工作区放入已配置为 ROS 2 的官方包。Agras 节点链接官方消息类型，UDP 和设备控制走 Agras 驱动。
 
 ```bash
 source /opt/ros/humble/setup.bash
-colcon build --symlink-install --packages-select mid360_agras_driver
-source install/setup.bash
-```
-
-这条命令只构建主驱动，不构建可选的 `mid360_agras_livox_compat`。主驱动可独立发布 PointCloud2、Agras 原生 CustomMsg 和 IMU，不需要加载北极熊工作区，也不依赖 `livox_ros_driver2` 或 Livox SDK2。
-
-只测试主驱动时，不要直接执行不带包选择的 `colcon build`：它会同时构建转换包，未安装 `livox_ros_driver2` 时会报找不到 `livox_ros_driver2Config.cmake`。这表示缺少可选兼容依赖，不表示主驱动依赖北极熊。
-
-主驱动的三个启动入口均默认使用原生配置 `MID360_agras.yaml`。只编译主驱动后，可以直接启动：
-
-```bash
-ros2 launch mid360_agras_driver msg_MID360_launch.py
-```
-
-该命令发布 Agras 原生 CustomMsg、PointCloud2 和 IMU。只需要标准点云和 IMU 时，将启动文件换成 `driver_MID360_launch.py`；需要 RViz 时换成 `rviz_MID360_launch.py`。
-
-也可以把这个项目文件夹放进现有工作区，保持 `src/mid360-agras-ros/mid360_agras_driver/` 及同级目录的结构。在已有工作区根目录执行同样的构建命令。
-
-
-## 网口和端口
-
-Agras 所在的主机有线网口设为 `192.168.1.20/24`，直连时网关留空。雷达默认是 `192.168.1.10`。点云 UDP `60001`、IMU UDP `60003`，控制口 UDP `60000`，设备发现 UDP `50000`。默认沿用雷达已有的数据目的地址。
-
-## Agras 原生模式
-
-主驱动的三个入口都默认加载 `MID360_agras.yaml`，不需要 Livox 消息接口。ROS2 点云默认 **20 Hz**（约每 50 ms 发布一个非空帧），IMU 按实际收包转发。
-
-| 启动文件 | 默认行为 |
-| --- | --- |
-| `driver_MID360_launch.py` | 无界面发布 PointCloud2 和 IMU |
-| `rviz_MID360_launch.py` | 发布 PointCloud2 和 IMU，并打开 RViz；点云话题和固定坐标系跟随所选配置 |
-| `msg_MID360_launch.py` | 从同一批点发布 Agras 原生 CustomMsg 和 PointCloud2，另发 IMU |
-
-```bash
-ros2 launch mid360_agras_driver driver_MID360_launch.py
-ros2 launch mid360_agras_driver rviz_MID360_launch.py
-ros2 launch mid360_agras_driver msg_MID360_launch.py
-```
-
-`xfer_format:=0` 发布 PointCloud2，`xfer_format:=1` 只发布 Agras 原生 CustomMsg 点云，`xfer_format:=4` 发布两种格式。三种模式都发布 IMU。`publish_freq:=10.0` 可覆盖 YAML 中的频率，`rviz:=false` 可关闭图形界面。自定义原生配置可用 `params_file:=路径`。
-
-## Livox ROS 2 Humble 兼容模式
-
-这个模式以官方普通 MID360 的 ROS 2 接口为基准。格式、发布时间和 QoS 对照官方 [`livox_ros_driver2` 源码](https://github.com/Livox-SDK/livox_ros_driver2/tree/21445540f0d100dc86a7e6df312dd70bbdb4afdf)。
-
-安装并加载提供 `livox_ros_driver2/msg/CustomMsg` 的工作区，或将官方包放进当前工作区后构建。Agras 兼容包链接官方消息类型支持，启动时只运行 Agras 驱动和所需的消息桥。
-
-```bash
+# 若 Livox 包在另一个工作区，先 source 该工作区的 install/setup.bash
 colcon build --symlink-install --packages-up-to mid360_agras_livox_compat
 source install/setup.bash
-ros2 launch mid360_agras_livox_compat msg_MID360_launch.py
-ros2 launch mid360_agras_livox_compat rviz_MID360_launch.py
 ```
 
-| 兼容入口 | 默认格式 | 点云话题 | IMU |
-| --- | --- | --- | --- |
-| `msg_MID360_launch.py` | `xfer_format=1`，官方 `livox_ros_driver2/msg/CustomMsg` | `/livox/lidar` | `/livox/imu` |
-| `rviz_MID360_launch.py` | `xfer_format=0`，`sensor_msgs/msg/PointCloud2`，附 RViz | `/livox/lidar` | `/livox/imu` |
+只需要新入口时，可以改用 `--packages-up-to mid360_agras_driver`。包含 `mid360_agras_livox_compat` 的构建也会安装旧入口，供使用旧命令的脚本迁移。
 
-- `publish_freq` 默认 `20.0 Hz`，有限值限幅到 `0.5–100 Hz`。可传 `publish_freq:=10.0` 使用普通 MID360 的官方默认频率。有数据时，点云按来包组帧，IMU 独立转发。两种点云格式互斥。使用 `rviz:=false` 可关闭图形界面。
-- 点云和 IMU 默认 Frame 均为 `livox_frame`。`frame_id` 只设置点云 Frame，`imu_frame_id` 独立设置 IMU Frame。调整 Frame 名称只修改消息头。
-- 默认 QoS 为 Reliable、Volatile、Keep Last，深度 `256`。`multi_topic:=1` 使用设备 IP 后缀，例如 `livox/lidar_192_168_1_10`，深度变为 `64`。`namespace:=agras` 可给该实例的话题加 ROS 命名空间。
-- `user_config_path` 读取 Agras 设备 YAML，默认 `MID360_agras.yaml`。用于设置 IP、UDP 端口、FOV、过滤和采样。`params_file` 读取 ROS 参数，默认 `MID360_livox_compat.yaml`。可显式传入 Launch 参数覆盖相应 YAML。设备 YAML 中旧的 ROS 输出字段由通用配置接管。
-- `data_src=0` 代表实时 Agras UDP，`output_data_type=0` 代表 ROS 发布。普通 MID360 的 SDK2 JSON、控制端口、扫描模式和设备外参指令属于其硬件配置。Agras 使用自己的设备 YAML、设备协议和端口。非零点云外参需通过外部 TF 或点云变换处理。
+## 启动
+
+```bash
+ros2 launch mid360_agras_driver rviz_MID360_launch.py
+ros2 launch mid360_agras_driver msg_MID360_launch.py
+ros2 launch mid360_agras_driver driver_MID360_launch.py namespace:=agras
+```
+
+| 启动文件 | 默认点云类型 | 界面 |
+| --- | --- | --- |
+| `driver_MID360_launch.py` | `xfer_format=0`，`sensor_msgs/msg/PointCloud2` | 无 |
+| `rviz_MID360_launch.py` | `xfer_format=0`，`sensor_msgs/msg/PointCloud2` | RViz，可用 `rviz:=false` 关闭 |
+| `msg_MID360_launch.py` | `xfer_format=1`，`livox_ros_driver2/msg/CustomMsg` | 无 |
+
+两种格式都使用 `/livox/lidar`，每次启动只发布其中一种。IMU 独立发布到 `/livox/imu`。传 `namespace:=agras` 可使用 `/agras/livox/lidar` 和 `/agras/livox/imu`。旧 ROS 2 自有 CustomMsg、`xfer_format=4` 和额外 `/pointcloud` 话题已退役。需要读取旧自有消息的 rosbag 时，可使用之前的 `a9a99cf` 构建环境。
+
+- 点云默认 **20 Hz**，频率参数限幅到 `0.5–100 Hz`。可传 `publish_freq:=10.0` 使用官方普通 MID360 的默认频率。IMU 按实际收包转发。
+- 点云和 IMU 默认 Frame 均为 `livox_frame`，可分别用 `frame_id` 和 `imu_frame_id` 设置消息头。需要安装外参时另配实际 TF。
+- QoS 为 Reliable、Volatile、Keep Last，深度 `256`。`multi_topic:=1` 使点云和 IMU 带 IP 后缀（如 `livox/lidar_192_168_1_10`），深度变为 `64`。
+- `params_file` 默认读 `MID360_ros.yaml`，`user_config_path` 默认读 `MID360_agras.yaml`。显式的 Launch 参数优先于 YAML。`data_src=0` 是实时 UDP 输入，`output_data_type=0` 是 ROS 发布。
+- ROS 2 消息布局、话题及 QoS 对照 [官方 MID360 源码](https://github.com/Livox-SDK/livox_ros_driver2/tree/21445540f0d100dc86a7e6df312dd70bbdb4afdf)。
+
+## 网络与设备控制
+
+默认在 `192.168.1.20/24` 的有线网口接收来自 `192.168.1.10` 的数据。Agras 设备发现用 UDP `50000`、控制用 `60000`、点云用 `60001`、IMU 用 `60003`。设备配置采用 Agras YAML，`configure_dest=false` 默认沿用设备当前的投递设置。
+
+传 `passive:=true` 可以接收已在发送的数据。该选项禁用设备控制，包括写 FOV、改变数据目的地址、开始采样和退出待机。本地裁剪参数仍有效。同一台设备的 UDP 端口应只由一个驱动实例占用。
 
 ### 时间戳和 IMU
 
-`timestamp_source:=host` 为默认值。点云与 IMU 使用主机收包时的系统时间。包内点时间按官方驱动的 `time_interval × 100 / dot_num` 计算，单位纳秒。点云帧头使用首个发布点的时间。CustomMsg 的 `timebase` 为同一整数时间，`offset_time` 是相对首点的纳秒差。PointCloud2 的 `timestamp` 为绝对纳秒，以 `FLOAT64` 存储。主机收包时间含网络和调度延迟。
+`timestamp_source:=host` 为默认值。点云与 IMU 使用主机收包时的系统时间。包内点时间按官方驱动的 `time_interval × 100 / dot_num` 计算，单位纳秒。点云帧头使用首个发布点的时间。CustomMsg 的 `timebase` 为同一整数时间，`offset_time` 是相对首点的纳秒差。PointCloud2 的 `timestamp` 为绝对纳秒，以 `FLOAT64` 存储，低位纳秒可能舍入。主机收包时间含网络和调度延迟。
 
 `timestamp_source:=device` 需要先在实体设备上验证。此模式等待点云和 IMU 都有连续、同类型的同步时间，检查可表示范围、相对主机的粗略时间域以及两路时间一致性。小范围倒退包会被丢弃并计数。时间失效或大幅跳变时暂停两路输出，恢复设备时钟后重启驱动。时间戳和组帧使用物理时钟，`use_sim_time` 无法替换设备或主机收包时间。
 
-`diagnostics` 报告两路原始 `time_type`、时间戳、异常和队列丢弃、估算丢包及过滤统计。兼容 IMU 透传原始六轴值并拒发 NaN 和 Inf。官方普通 MID360 实际使用 `rad/s` 和 `g`，Agras 原始单位和轴向须由实体设备验证。IMU 的 `orientation_covariance[0]=-1` 表示无姿态估计。诊断会显示六轴重复样本计数及幅值峰值，硬件量程和饱和阈值有待实测。
+`diagnostics` 报告两路原始 `time_type`、时间戳、异常和队列丢弃、估算丢包及过滤统计。IMU 透传原始六轴值并拒发 NaN 和 Inf。官方普通 MID360 实际使用 `rad/s` 和 `g`，Agras 原始单位和轴向须由实体设备验证。IMU 的 `orientation_covariance[0]=-1` 表示无姿态估计。诊断会显示六轴重复样本计数及幅值峰值，硬件量程和饱和阈值有待实测。
 
-Tag 原始字节透传，Agras Tag 位含义及双回波线号待真机验证。单回波 `line` 按包内顺序对 4 取模。兼容模式保留 Agras 的全零填充点过滤与 `80 m` 量程裁剪。可用 `publish_fill:=true max_range:=0.0` 查看未经这两种过滤的数据。
+Tag 原始字节透传，Agras Tag 位含义及双回波线号待真机验证。单回波 `line` 按包内顺序对 4 取模。驱动保留 Agras 的全零填充点过滤与 `80 m` 量程裁剪。可用 `publish_fill:=true max_range:=0.0` 查看未经这两种过滤的数据。
+
+### 多雷达时间基准
+
+驱动沿用 MID360 的 ROS 逐点时间格式。将来做多雷达融合时，优先让所有设备使用同一个已验证的 PTP 主时钟，再检查时间基准、锁定状态和两路逐点时间偏差。当前实测的 Agras 是 `time_type=0`，PTP 能力仍需实机验证。
+
+至少一台设备无法硬件同步时，先用同一台主机的收包时间联调。用两台雷达同时看到的运动目标测量固定偏差、抖动和漂移。按采样逐点时间对齐，`publish_freq` 和 ROS 命名空间分别控制组帧频率和话题名称。
 
 ## 无雷达自检
 
-编译并加载主驱动后，可以在本仓库根目录执行回环 UDP 测试：
+用上述命令构建并加载包含旧启动别名的工作区后，在本仓库根目录执行：
 
 ```bash
 ROS_LOCALHOST_ONLY=1 ROS_DOMAIN_ID=187 python3 \
   src/mid360-agras-ros/common/test/ros2_smoke_test.py
 ```
 
-安装并加载兼容包及 Livox 消息依赖后，增加 `--compat` 可同时验证通用 Livox 入口。
-
-```bash
-ROS_LOCALHOST_ONLY=1 ROS_DOMAIN_ID=187 python3 \
-  src/mid360-agras-ros/common/test/ros2_smoke_test.py --compat
-```
-
-测试使用 `127.0.0.1` / `127.0.0.2` 和临时 UDP 端口发送模拟数据，检查话题、消息字段、QoS、发布时间、参数校验、设备时钟失效和异常 IMU。回环测试关闭 RViz。
+测试使用 `127.0.0.1` / `127.0.0.2` 和临时 UDP 端口发送模拟数据，检查话题、消息字段、QoS、主机和设备时间语义、参数校验、被动接收、设备时钟失效和异常 IMU。回环测试关闭 RViz。
 
 ## Humble 实机测试
 
-2026-11-27 在一台 Agras MID360 上，以默认 `timestamp_source:=host` 和 `publish_freq=20.0` 分别测试两个通用 Livox 入口。
+2026-11-27 在一台 Agras MID360 上，以默认 `timestamp_source:=host` 和 `publish_freq=20.0` 分别测试改造前的两个 Livox 兼容入口。
 
 | 项目 | 实测结果 |
 | --- | --- |
@@ -125,7 +92,7 @@ ROS_LOCALHOST_ONLY=1 ROS_DOMAIN_ID=187 python3 \
 
 这台设备实际从 `192.168.1.10` 发往 `192.168.1.20:60001/60003`。控制口在同次测试中读回 `192.168.1.5:56301/56401`，与抓到的 UDP 目的端口不同。实测使用默认设置 `configure_dest:=false`。
 
-IMU 实测频率和波动来自收到的设备数据。`publish_freq` 只控制点云组帧。启动通用模式后，可分别运行以下命令观察发布频率与时间源状态。
+IMU 实测频率和波动来自收到的设备数据。`publish_freq` 只控制点云组帧。启动驱动后，可分别运行以下命令观察发布频率与时间源状态。
 
 ```bash
 ros2 topic hz /livox/lidar

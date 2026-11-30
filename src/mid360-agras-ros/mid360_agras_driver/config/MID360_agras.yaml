@@ -13,14 +13,8 @@
     fov_start: 0
     fov_stop: 360
 
-    # 点云格式由 launch 入口选择，也可显式传入 xfer_format。
-    publish_freq: 20.0
-    frame_id: "agras_mid360"
-    custom_msg_type: "agras"
-    topic_prefix: "/agras"
-    lidar_topic: "livox/lidar"
-    imu_topic: "livox/imu"
-
+    # 被动接收已发出的数据，不发送采样、视场、目的地址或待机命令。
+    passive: false
     auto_sampling: true
     standby_on_exit: true
     # 默认不改点云/IMU 目的地址。雷达已经往 UDP 60001 / 60003 发包。

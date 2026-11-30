@@ -15,14 +15,16 @@ find_package(rclcpp REQUIRED)
 find_package(rcl_interfaces REQUIRED)
 find_package(diagnostic_msgs REQUIRED)
 find_package(sensor_msgs REQUIRED)
-find_package(std_msgs REQUIRED)
-find_package(rosidl_default_generators REQUIRED)
+find_package(livox_ros_driver2 REQUIRED)
 
-rosidl_generate_interfaces(${PROJECT_NAME}
-  "msg/CustomPoint.msg"
-  "msg/CustomMsg.msg"
-  DEPENDENCIES std_msgs
-)
+# The upstream driver and some ROS2 forks use different CMake target names.
+if(TARGET livox_ros_driver2::livox_interfaces2__rosidl_typesupport_cpp)
+  set(livox_typesupport livox_ros_driver2::livox_interfaces2__rosidl_typesupport_cpp)
+elseif(TARGET livox_ros_driver2::livox_ros_driver2__rosidl_typesupport_cpp)
+  set(livox_typesupport livox_ros_driver2::livox_ros_driver2__rosidl_typesupport_cpp)
+else()
+  message(FATAL_ERROR "livox_ros_driver2 must export its ROS2 C++ message type support")
+endif()
 
 add_executable(${PROJECT_NAME}_node
   src/driver_node.cpp
@@ -39,18 +41,10 @@ ament_target_dependencies(${PROJECT_NAME}_node
   rcl_interfaces
   diagnostic_msgs
   sensor_msgs
-  std_msgs
 )
 
-if(COMMAND rosidl_get_typesupport_target)
-  rosidl_get_typesupport_target(cpp_typesupport_target ${PROJECT_NAME} "rosidl_typesupport_cpp")
-  target_link_libraries(${PROJECT_NAME}_node "${cpp_typesupport_target}")
-else()
-  rosidl_target_interfaces(${PROJECT_NAME}_node ${PROJECT_NAME} "rosidl_typesupport_cpp")
-endif()
-
-target_compile_options(${PROJECT_NAME}_node PRIVATE -Wall -Wextra -Wno-unused-parameter)
-target_link_libraries(${PROJECT_NAME}_node pthread)
+target_compile_options(${PROJECT_NAME}_node PRIVATE -Wall -Wextra)
+target_link_libraries(${PROJECT_NAME}_node ${livox_typesupport} pthread)
 
 install(TARGETS ${PROJECT_NAME}_node
   DESTINATION lib/${PROJECT_NAME}
@@ -60,5 +54,4 @@ install(DIRECTORY launch config rviz
   DESTINATION share/${PROJECT_NAME}
 )
 
-ament_export_dependencies(rosidl_default_runtime)
 ament_package()

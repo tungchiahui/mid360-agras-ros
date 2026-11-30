@@ -5,13 +5,14 @@
 #include <sensor_msgs/msg/point_cloud2.hpp>
 #include <sensor_msgs/msg/point_field.hpp>
 
-#include <mid360_agras_driver/msg/custom_msg.hpp>
+#include <livox_ros_driver2/msg/custom_msg.hpp>
 
 #include "mid360_agras/pack.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <limits>
 #include <memory>
 #include <sstream>
 #include <string>
@@ -25,106 +26,87 @@ class Driver : public rclcpp::Node {
   Driver() : rclcpp::Node("mid360_agras_driver") {
     rcl_interfaces::msg::ParameterDescriptor startup;
     startup.read_only = true;
-    const bool compatible = declare_parameter<bool>("livox_compatibility", false, startup);
-    startup.read_only = compatible;
-    declare_parameter<std::string>("lidar_ip", "192.168.1.10");
-    declare_parameter<std::string>("host_ip", "192.168.1.20");
-    declare_parameter<int>("cmd_port", 60000);
-    declare_parameter<int>("point_port", 60001);
-    declare_parameter<int>("imu_port", 60003);
-    declare_parameter<int>("discover_port", 50000);
-    declare_parameter<int>("fov_start", 0);
-    declare_parameter<int>("fov_stop", 360);
     const auto requested_format = declare_parameter<int64_t>("xfer_format", 0, startup);
     const auto requested_freq = declare_parameter<double>("publish_freq", 20.0, startup);
     frame_id_ = declare_parameter<std::string>("frame_id", "livox_frame", startup);
-    const auto lidar_topic = declare_parameter<std::string>("lidar_topic", "livox/lidar", startup);
-    auto pointcloud_topic = declare_parameter<std::string>("pointcloud_topic", "", startup);
-    const auto imu_topic = declare_parameter<std::string>("imu_topic", "livox/imu", startup);
-    declare_parameter<bool>("auto_sampling", true);
-    declare_parameter<bool>("configure_dest", false);
-    declare_parameter<bool>("publish_fill", false);
-    declare_parameter<bool>("standby_on_exit", true);
-    declare_parameter<double>("max_range", 80.0);
-    declare_parameter<int>("line_num", mid360_agras::kLineNumberMid360);
-    declare_parameter<double>("discover_sec", 1.0);
+    auto lidar_topic = declare_parameter<std::string>("lidar_topic", "livox/lidar", startup);
+    auto imu_topic = declare_parameter<std::string>("imu_topic", "livox/imu", startup);
+    const auto multi_topic = declare_parameter<int64_t>("multi_topic", 0, startup);
+    const auto data_src = declare_parameter<int64_t>("data_src", 0, startup);
+    const auto output_type = declare_parameter<int64_t>("output_data_type", 0, startup);
+    timestamp_source_ = declare_parameter<std::string>("timestamp_source", "host", startup);
+    imu_frame_id_ = declare_parameter<std::string>("imu_frame_id", "livox_frame", startup);
 
     mid360_agras::Options options;
-    options.lidar_ip = get_parameter("lidar_ip").as_string();
-    options.host_ip = get_parameter("host_ip").as_string();
-    options.cmd_port = readPort("cmd_port", 60000);
-    options.point_port = readPort("point_port", 60001);
-    options.imu_port = readPort("imu_port", 60003);
-    options.discover_port = readPort("discover_port", 50000);
-    options.fov_start_deg = static_cast<int>(get_parameter("fov_start").as_int());
-    options.fov_stop_deg = static_cast<int>(get_parameter("fov_stop").as_int());
-    options.auto_sampling = get_parameter("auto_sampling").as_bool();
-    options.configure_dest = get_parameter("configure_dest").as_bool();
-    options.publish_fill = get_parameter("publish_fill").as_bool();
-    options.standby_on_exit = get_parameter("standby_on_exit").as_bool();
-    options.max_range_m = get_parameter("max_range").as_double();
-    options.line_num = static_cast<int>(get_parameter("line_num").as_int());
-    options.discover_sec = get_parameter("discover_sec").as_double();
+    options.lidar_ip = declare_parameter<std::string>("lidar_ip", "192.168.1.10", startup);
+    options.host_ip = declare_parameter<std::string>("host_ip", "192.168.1.20", startup);
+    options.cmd_port = readPort("cmd_port", 60000, startup);
+    options.point_port = readPort("point_port", 60001, startup);
+    options.imu_port = readPort("imu_port", 60003, startup);
+    options.discover_port = readPort("discover_port", 50000, startup);
+    options.fov_start_deg = declare_parameter<int>("fov_start", 0, startup);
+    options.fov_stop_deg = declare_parameter<int>("fov_stop", 360, startup);
+    options.passive = declare_parameter<bool>("passive", false, startup);
+    options.auto_sampling = declare_parameter<bool>("auto_sampling", true, startup);
+    options.configure_dest = declare_parameter<bool>("configure_dest", false, startup);
+    options.publish_fill = declare_parameter<bool>("publish_fill", false, startup);
+    options.standby_on_exit = declare_parameter<bool>("standby_on_exit", true, startup);
+    options.max_range_m = declare_parameter<double>("max_range", 80.0, startup);
+    options.line_num = declare_parameter<int>("line_num", mid360_agras::kLineNumberMid360, startup);
+    options.discover_sec = declare_parameter<double>("discover_sec", 1.0, startup);
 
     if (!std::isfinite(requested_freq)) {
       RCLCPP_ERROR(get_logger(), "publish_freq 必须是有限数值");
       return;
     }
+    if ((requested_format != 0 && requested_format != 1) || multi_topic < 0 || multi_topic > 1 ||
+        data_src != 0 || output_type != 0 || options.line_num != mid360_agras::kLineNumberMid360 ||
+        (timestamp_source_ != "host" && timestamp_source_ != "device")) {
+      RCLCPP_ERROR(get_logger(), "需要 xfer_format=0/1、multi_topic=0/1、data_src=0、"
+                   "output_data_type=0、line_num=4、timestamp_source=host/device");
+      return;
+    }
+    uint8_t lidar_ip[4] = {};
+    uint8_t host_ip[4] = {};
+    if (!mid360_agras::parseIpv4(options.lidar_ip, lidar_ip) ||
+        !mid360_agras::parseIpv4(options.host_ip, host_ip)) {
+      RCLCPP_ERROR(get_logger(), "lidar_ip 和 host_ip 必须是 IPv4 地址");
+      return;
+    }
+    if (!options.cmd_port || !options.point_port || !options.imu_port || !options.discover_port) {
+      return;
+    }
+
     const double publish_freq = std::clamp(requested_freq, 0.5, 100.0);
-    size_t cloud_depth = 16;
-    size_t imu_depth = 400;
-    imu_frame_id_ = frame_id_;
-    if (compatible) {
-      const auto multi_topic = declare_parameter<int64_t>("multi_topic", 0, startup);
-      const auto data_src = declare_parameter<int64_t>("data_src", 0, startup);
-      const auto output_type = declare_parameter<int64_t>("output_data_type", 0, startup);
-      const auto timestamp_source = declare_parameter<std::string>("timestamp_source", "host", startup);
-      imu_frame_id_ = declare_parameter<std::string>("imu_frame_id", "livox_frame", startup);
-      if ((requested_format != 0 && requested_format != 1) || multi_topic < 0 || multi_topic > 1 ||
-          data_src != 0 || output_type != 0 || options.line_num != mid360_agras::kLineNumberMid360 ||
-          (timestamp_source != "host" && timestamp_source != "device")) {
-        RCLCPP_ERROR(get_logger(), "Livox 兼容模式需要 xfer_format=0/1、multi_topic=0/1、"
-                     "data_src=0、output_data_type=0、line_num=4、timestamp_source=host/device");
-        return;
-      }
-      options.timestamp_source = timestamp_source == "host" ?
-          mid360_agras::TimestampSource::Host : mid360_agras::TimestampSource::Device;
-      options.cloud_period_ns = static_cast<uint64_t>(1e9 / publish_freq);
-      cloud_depth = imu_depth = multi_topic == 0 ? 256 : 64;
-      uint8_t lidar_ip[4] = {};
-      if (mid360_agras::parseIpv4(options.lidar_ip, lidar_ip)) {
-        // The official SDK uses sin_addr.s_addr as the handle on Humble (little-endian).
-        lidar_id_ = lidar_ip[0];
-      }
-      lidar_ip_ = options.lidar_ip;
-      timestamp_source_ = timestamp_source;
-      diagnostics_pub_ = create_publisher<diagnostic_msgs::msg::DiagnosticArray>("diagnostics", 10);
-      RCLCPP_INFO(get_logger(), "Livox 兼容模式: 时间源 %s，点云 %.3f Hz，QoS 深度 %zu",
-                  timestamp_source.c_str(), publish_freq, cloud_depth);
+    options.timestamp_source = timestamp_source_ == "host" ?
+        mid360_agras::TimestampSource::Host : mid360_agras::TimestampSource::Device;
+    options.cloud_period_ns = static_cast<uint64_t>(1e9 / publish_freq);
+    // The official SDK uses sin_addr.s_addr as the handle on Humble (little-endian).
+    lidar_id_ = lidar_ip[0];
+    lidar_ip_ = options.lidar_ip;
+    if (multi_topic == 1) {
+      std::string suffix = "_" + lidar_ip_;
+      std::replace(suffix.begin(), suffix.end(), '.', '_');
+      lidar_topic += suffix;
+      imu_topic += suffix;
+    }
+    if (get_node_topics_interface()->resolve_topic_name(lidar_topic) ==
+        get_node_topics_interface()->resolve_topic_name(imu_topic)) {
+      RCLCPP_ERROR(get_logger(), "点云和 IMU 需要不同的话题");
+      return;
     }
 
-    auto xfer_format = requested_format;
-    if (xfer_format != 0 && xfer_format != 1 && xfer_format != 4) {
-      RCLCPP_WARN(get_logger(), "xfer_format 只支持 0（PointCloud2）、1（CustomMsg）和 4（双格式），已改用 0");
-      xfer_format = 0;
+    const size_t depth = multi_topic == 0 ? 256 : 64;
+    const auto qos = rclcpp::QoS(rclcpp::KeepLast(depth));
+    if (requested_format == 1) {
+      custom_pub_ = create_publisher<livox_ros_driver2::msg::CustomMsg>(lidar_topic, qos);
+    } else {
+      cloud_pub_ = create_publisher<sensor_msgs::msg::PointCloud2>(lidar_topic, qos);
     }
-
-    const auto qos = rclcpp::QoS(rclcpp::KeepLast(cloud_depth));
-    const auto imu_qos = rclcpp::QoS(rclcpp::KeepLast(imu_depth));
-    if (xfer_format == 1 || xfer_format == 4) {
-      custom_pub_ = create_publisher<mid360_agras_driver::msg::CustomMsg>(lidar_topic, qos);
-    }
-    if (xfer_format == 0 || xfer_format == 4) {
-      if (pointcloud_topic.empty()) {
-        pointcloud_topic = xfer_format == 4 ? lidar_topic + "/pointcloud" : lidar_topic;
-      }
-      if (custom_pub_ && pointcloud_topic == lidar_topic) {
-        RCLCPP_ERROR(get_logger(), "双格式模式需要不同的 lidar_topic 和 pointcloud_topic");
-        return;
-      }
-      cloud_pub_ = create_publisher<sensor_msgs::msg::PointCloud2>(pointcloud_topic, qos);
-    }
-    imu_pub_ = create_publisher<sensor_msgs::msg::Imu>(imu_topic, imu_qos);
+    imu_pub_ = create_publisher<sensor_msgs::msg::Imu>(imu_topic, qos);
+    diagnostics_pub_ = create_publisher<diagnostic_msgs::msg::DiagnosticArray>("diagnostics", 10);
+    RCLCPP_INFO(get_logger(), "时间源 %s，点云 %.3f Hz，QoS 深度 %zu",
+                timestamp_source_.c_str(), publish_freq, depth);
 
     std::string error;
     if (!session_.start(options, error)) {
@@ -133,73 +115,60 @@ class Driver : public rclcpp::Node {
     }
     RCLCPP_INFO(get_logger(), "%s", session_.summary().c_str());
     ok_ = true;
-    if (compatible) {
-      // UDP arrivals have already produced complete frames. This timer only transfers them to ROS.
-      cloud_timer_ = create_wall_timer(std::chrono::milliseconds(2), std::bind(&Driver::publishFrames, this));
-      stat_timer_ = create_wall_timer(std::chrono::seconds(1), std::bind(&Driver::publishDiagnostics, this));
-    } else {
-      cloud_timer_ = create_wall_timer(std::chrono::duration<double>(1.0 / publish_freq),
-                                       std::bind(&Driver::publishCloud, this));
-      stat_timer_ = create_wall_timer(std::chrono::seconds(5), std::bind(&Driver::publishStats, this));
-    }
+    // UDP arrivals have already produced complete frames. This timer only transfers them to ROS.
+    cloud_timer_ = create_wall_timer(std::chrono::milliseconds(2), std::bind(&Driver::publishFrames, this));
+    stat_timer_ = create_wall_timer(std::chrono::seconds(1), std::bind(&Driver::publishDiagnostics, this));
     imu_timer_ = create_wall_timer(std::chrono::milliseconds(5), std::bind(&Driver::publishImu, this));
   }
 
   bool ok() const { return ok_; }
 
  private:
-  uint16_t readPort(const char* name, int fallback) {
-    const int value = static_cast<int>(get_parameter(name).as_int());
-    if (value <= 0 || value > 65535) {
-      return static_cast<uint16_t>(fallback);
+  uint16_t readPort(const char* name, int fallback, const rcl_interfaces::msg::ParameterDescriptor& descriptor) {
+    const auto value = declare_parameter<int64_t>(name, fallback, descriptor);
+    if (value < 1 || value > 65535) {
+      RCLCPP_ERROR(get_logger(), "%s 必须在 1 到 65535 之间", name);
+      return 0;
     }
     return static_cast<uint16_t>(value);
-  }
-
-  void publishCloud() {
-    std::vector<mid360_agras::CloudPoint> points;
-    session_.takePoints(points);
-    publishPoints(points);
   }
 
   void publishFrames() {
     std::vector<std::vector<mid360_agras::CloudPoint>> frames;
     session_.takeFrames(frames);
     for (const auto& frame : frames) {
-      publishPoints(frame);
-    }
-  }
-
-  void publishPoints(const std::vector<mid360_agras::CloudPoint>& points) {
-    if (points.empty()) {
-      return;
-    }
-    if (custom_pub_) {
-      publishCustomCloud(points);
-    }
-    if (cloud_pub_) {
-      publishPointCloud2(points);
+      if (custom_pub_) {
+        publishCustomCloud(frame);
+      } else {
+        publishPointCloud2(frame);
+      }
     }
   }
 
   void publishCustomCloud(const std::vector<mid360_agras::CloudPoint>& points) {
-    std::vector<mid360_agras::CustomPointRaw> raw;
-    const uint64_t base = mid360_agras::packCustomPoints(points, raw);
-    mid360_agras_driver::msg::CustomMsg msg;
+    // The receiver queues nonempty frames, sorted by time.
+    const uint64_t base = points.front().time_ns;
+    if (points.back().time_ns - base > std::numeric_limits<uint32_t>::max()) {
+      ++invalid_offset_frames_;
+      return;
+    }
+    livox_ros_driver2::msg::CustomMsg msg;
     msg.header.frame_id = frame_id_;
     msg.header.stamp = rclcpp::Time(static_cast<int64_t>(base));
     msg.timebase = base;
-    msg.point_num = static_cast<uint32_t>(raw.size());
+    msg.point_num = static_cast<uint32_t>(points.size());
     msg.lidar_id = lidar_id_;
-    msg.points.resize(raw.size());
-    for (size_t i = 0; i < raw.size(); ++i) {
-      msg.points[i].offset_time = raw[i].offset_time;
-      msg.points[i].x = raw[i].x;
-      msg.points[i].y = raw[i].y;
-      msg.points[i].z = raw[i].z;
-      msg.points[i].reflectivity = raw[i].reflectivity;
-      msg.points[i].tag = raw[i].tag;
-      msg.points[i].line = raw[i].line;
+    msg.points.resize(points.size());
+    for (size_t i = 0; i < points.size(); ++i) {
+      const auto& source = points[i];
+      auto& point = msg.points[i];
+      point.offset_time = static_cast<uint32_t>(source.time_ns - base);
+      point.x = source.x;
+      point.y = source.y;
+      point.z = source.z;
+      point.reflectivity = source.reflectivity;
+      point.tag = source.tag;
+      point.line = source.line;
     }
     custom_pub_->publish(msg);
   }
@@ -291,7 +260,7 @@ class Driver : public rclcpp::Node {
     add_clock(clock, "imu", quality.imu_clock);
     if (!quality.clock_fault.empty()) {
       clock.level = DiagnosticStatus::ERROR;
-      clock.message = quality.clock_fault + "，兼容输出已暂停，恢复时钟后重启节点";
+      clock.message = quality.clock_fault + "，输出已暂停，恢复时钟后重启节点";
       RCLCPP_ERROR_THROTTLE(get_logger(), steady_clock_, 5000, "%s", clock.message.c_str());
     } else if (!quality.clock_ready) {
       clock.level = DiagnosticStatus::WARN;
@@ -316,7 +285,11 @@ class Driver : public rclcpp::Node {
     add(cloud, "filtered_range", stats.points_range);
     add(cloud, "dropped_late_points", quality.dropped_late_points);
     add(cloud, "dropped_cloud_points", quality.dropped_cloud_points);
-    if (stats.point_packets == last_stats_.point_packets) {
+    add(cloud, "invalid_offset_frames", invalid_offset_frames_);
+    if (invalid_offset_frames_ != last_invalid_offset_frames_) {
+      cloud.level = DiagnosticStatus::ERROR;
+      cloud.message = "点云帧跨度超出 offset_time 范围，已丢弃";
+    } else if (stats.point_packets == last_stats_.point_packets) {
       cloud.level = DiagnosticStatus::WARN;
       cloud.message = "最近一秒未收到点云包";
     } else if (quality.dropped_late_points != last_quality_.dropped_late_points ||
@@ -352,29 +325,11 @@ class Driver : public rclcpp::Node {
     diagnostics_pub_->publish(message);
     last_stats_ = stats;
     last_quality_ = quality;
-  }
-
-  void publishStats() {
-    const mid360_agras::Stats now = session_.stats();
-    const auto rate = [&](uint64_t current, uint64_t previous) {
-      return static_cast<double>(current - previous) / 5.0;
-    };
-    std::ostringstream text;
-    text << "点云 " << rate(now.point_packets, last_stats_.point_packets) << " 包/s，发布 "
-         << rate(now.points_kept, last_stats_.points_kept) << " 点/s，填充丢弃 "
-         << rate(now.points_fill, last_stats_.points_fill) << "，视场外 "
-         << rate(now.points_fov, last_stats_.points_fov) << "，丢包 "
-         << (now.lost_point_packets - last_stats_.lost_point_packets) << "，IMU "
-         << rate(now.imu_packets, last_stats_.imu_packets) << " 包/s";
-    RCLCPP_INFO(get_logger(), "%s", text.str().c_str());
-    if (now.point_packets == 0) {
-      RCLCPP_WARN(get_logger(), "还没有点云。确认雷达 IP、本机网段、防火墙放行 UDP 点云/IMU 端口，并且没有别的程序占用这些端口。");
-    }
-    last_stats_ = now;
+    last_invalid_offset_frames_ = invalid_offset_frames_;
   }
 
   rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr cloud_pub_;
-  rclcpp::Publisher<mid360_agras_driver::msg::CustomMsg>::SharedPtr custom_pub_;
+  rclcpp::Publisher<livox_ros_driver2::msg::CustomMsg>::SharedPtr custom_pub_;
   rclcpp::Publisher<sensor_msgs::msg::Imu>::SharedPtr imu_pub_;
   rclcpp::Publisher<diagnostic_msgs::msg::DiagnosticArray>::SharedPtr diagnostics_pub_;
   rclcpp::TimerBase::SharedPtr cloud_timer_;
@@ -389,6 +344,8 @@ class Driver : public rclcpp::Node {
   std::string imu_frame_id_;
   std::string lidar_ip_;
   std::string timestamp_source_;
+  uint64_t invalid_offset_frames_ = 0;
+  uint64_t last_invalid_offset_frames_ = 0;
   uint8_t lidar_id_ = 0;
   bool ok_ = false;
 };

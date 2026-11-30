@@ -42,6 +42,7 @@ struct Options {
   uint16_t discover_port = 50000;
   int fov_start_deg = 0;
   int fov_stop_deg = 360;
+  bool passive = false;
   bool auto_sampling = true;
   bool configure_dest = false;
   bool publish_fill = false;

@@ -829,10 +829,12 @@ bool LidarSession::start(const Options& options, std::string& error) {
     impl_->point_fd.reset();
     return false;
   }
-  std::string cmd_error;
-  impl_->cmd_fd = bindUdp(bind_ip, 0, cmd_error);
-  if (!impl_->cmd_fd.valid()) {
-    logLine("控制口绑定失败，只接收数据: " + cmd_error);
+  if (!impl_->options.passive) {
+    std::string cmd_error;
+    impl_->cmd_fd = bindUdp(bind_ip, 0, cmd_error);
+    if (!impl_->cmd_fd.valid()) {
+      logLine("控制口绑定失败，只接收数据: " + cmd_error);
+    }
   }
   logLine("监听 " + (bind_ip.empty() ? std::string("0.0.0.0") : bind_ip) + " 点云 UDP " +
           std::to_string(impl_->options.point_port) + "，IMU UDP " + std::to_string(impl_->options.imu_port) +
