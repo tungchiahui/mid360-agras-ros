@@ -100,6 +100,10 @@ ros2 topic hz /livox/imu
 ros2 topic echo /diagnostics --once
 ```
 
+### 统一驱动实机复测
+
+2026-11-30 在工控机的 Humble Docker 容器内，以 ROS 域 `6` 和 `passive:=true` 测试统一驱动。PointCloud2 和官方 CustomMsg 各收到 175 帧，均为 `20.00 Hz`。核对了消息类型、QoS、首点时间、逐点时间和 IMU 同一主机时间基准。IMU 两轮分别为 `170.48 Hz` 和 `172.27 Hz`，驱动诊断未记录 IMU 丢包、队列丢弃或无效样本。两路设备报文仍为 `time_type=0`。`timestamp_source:=device` 报告等待同步，并停止发布两路数据。
+
 ## ROS1
 
 使用 ROS Noetic。将 `src/mid360-agras-ros/ros1/mid360_agras_driver` 符号链接到独立 catkin 工作区的 `src/`，再运行 `catkin_make`。ROS1 的 launch 名和点云默认频率沿用原版本。
