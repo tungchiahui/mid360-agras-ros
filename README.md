@@ -40,6 +40,8 @@ ros2 launch mid360_agras_driver driver_MID360_launch.py namespace:=agras
 
 两种格式都使用 `/livox/lidar`，每次启动只发布其中一种。IMU 独立发布到 `/livox/imu`。传 `namespace:=agras` 可使用 `/agras/livox/lidar` 和 `/agras/livox/imu`。旧 ROS 2 自有 CustomMsg、`xfer_format=4` 和额外 `/pointcloud` 话题已退役。需要读取旧自有消息的 rosbag 时，可使用之前的 `a9a99cf` 构建环境。
 
+各 ROS 2 启动入口默认使用 `shutdown_on_exit:=true`，驱动退出时结束整个 Launch。将驱动作为实车编排的一部分时，可传 `shutdown_on_exit:=false`，让同一 Launch 中的其他节点继续运行，便于双雷达 `auto` 模式回退到主雷达。
+
 - 点云默认 **20 Hz**，频率参数限幅到 `0.5–100 Hz`。可传 `publish_freq:=10.0` 使用官方普通 MID360 的默认频率。IMU 按实际收包转发。
 - 点云和 IMU 默认 Frame 均为 `livox_frame`，可分别用 `frame_id` 和 `imu_frame_id` 设置消息头。需要安装外参时另配实际 TF。
 - QoS 为 Reliable、Volatile、Keep Last，深度 `256`。`multi_topic:=1` 使点云和 IMU 带 IP 后缀（如 `livox/lidar_192_168_1_10`），深度变为 `64`。
